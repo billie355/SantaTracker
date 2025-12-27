@@ -1,0 +1,419 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Santa Tracker 🎅 (2D Map)</title>
+    
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+     integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY="
+     crossorigin=""/>
+    
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+     integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo="
+     crossorigin=""></script>
+    
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            font-family: 'Arial', sans-serif;
+            background-color: #000;
+            color: white;
+            overflow: hidden;
+        }
+
+        #map {
+            height: 100vh;
+            width: 100%;
+            z-index: 1;
+        }
+
+        /* UI Overlay */
+        .santa-hud {
+            position: absolute;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%);
+            width: 90%;
+            max-width: 400px; /* Reduced max-width */
+            background: rgba(192, 57, 43, 0.95); /* Santa Red */
+            border: 3px solid #f1c40f; /* Thinner border */
+            border-radius: 12px;
+            padding: 15px; /* Reduced padding */
+            text-align: center;
+            z-index: 1000;
+            box-shadow: 0 5px 15px rgba(0,0,0,0.5);
+        }
+
+        .santa-hud h1 {
+            margin: 0;
+            font-size: 1.1rem; /* Smaller title */
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            color: #fff;
+        }
+
+        .status-text {
+            font-size: 0.85rem; /* Smaller status text */
+            margin-top: 8px;
+            font-weight: bold;
+            color: #ffecd1;
+        }
+
+        .location-badge {
+            display: inline-block;
+            background: #27ae60;
+            padding: 4px 12px;
+            border-radius: 15px;
+            margin-top: 8px;
+            font-size: 0.8rem; /* Smaller badge text */
+        }
+
+        /* Mobile Responsiveness */
+        @media (max-width: 600px) {
+            .santa-hud {
+                width: 85%;
+                padding: 10px;
+                bottom: 30px;
+            }
+            .santa-hud h1 {
+                font-size: 1rem;
+            }
+            .status-text {
+                font-size: 0.8rem;
+            }
+            .location-badge {
+                font-size: 0.75rem;
+            }
+        }
+
+        /* Snow Effect */
+        .snow {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            z-index: 999;
+            background-image: url('https://library.kissclipart.com/20180831/wqw/kissclipart-white-snow-png-clipart-snow-af1768461757827e.png');
+            animation: snow 10s linear infinite;
+            opacity: 0.3;
+        }
+
+        @keyframes snow {
+            0% { background-position: 0 0; }
+            100% { background-position: 100px 500px; }
+        }
+
+        /* Admin/Debug Controls */
+        .debug-controls {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            z-index: 1001;
+            background: white;
+            padding: 10px;
+            border-radius: 8px;
+            color: black;
+            font-size: 12px;
+            opacity: 0.8;
+        }
+        
+        /* Custom Marker Styles */
+        .santa-icon {
+            font-size: 40px;
+            text-align: center;
+            line-height: 40px;
+        }
+        .home-icon {
+            font-size: 30px;
+            text-align: center;
+            line-height: 30px;
+        }
+        .user-icon {
+            font-size: 30px;
+            text-align: center;
+            line-height: 30px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="snow"></div>
+
+    <div id="map"></div>
+
+    <div class="santa-hud">
+        <h1>🎅 Santa Tracker 2D</h1>
+        <div class="location-badge" id="current-location">Checking Satellite...</div>
+        <p class="status-text" id="status-message">Connecting to North Pole...</p>
+    </div>
+
+    <div class="debug-controls">
+        <strong>Dev Controls (Change Mode):</strong><br>
+        <select id="time-travel" onchange="manualOverride(this.value)">
+            <option value="auto">Automatic (Real Date)</option>
+            <option value="ber">Ber Months (Prep)</option>
+            <option value="dec-tour">Dec 1-23 (World Tour)</option>
+            <option value="xmas">Dec 24-25 (Coming to You)</option>
+            <option value="post-xmas">Dec 26-31 (Going Home)</option>
+            <option value="new-year">Jan 1 (Home)</option>
+        </select>
+    </div>
+
+    <script>
+        // --- 1. CONFIGURATION & COORDINATES ---
+        // Leaflet uses [Latitude, Longitude]
+        
+        // North Pole (Santa's Home - Rovaniemi, Finland)
+        const HOME_COORDS = [66.544, 25.727]; 
+        
+        // Default User Location (Manila)
+        let userCoords = [14.5995, 120.9842]; // Lat, Lng
+        let userLocationFound = false;
+
+        // List of Countries to Visit (Dec 1 - 23)
+        // Swapped to [Lat, Lng]
+        const STOPOVERS = [
+            { name: "New York, USA", coords: [40.7128, -74.0060] },
+            { name: "London, UK", coords: [51.5074, -0.1278] },
+            { name: "Paris, France", coords: [48.8566, 2.3522] },
+            { name: "Tokyo, Japan", coords: [35.6762, 139.6503] },
+            { name: "Sydney, Australia", coords: [-33.8688, 151.2093] },
+            { name: "Rio de Janeiro, Brazil", coords: [-22.9068, -43.1729] },
+            { name: "Manila, Philippines", coords: [14.5995, 120.9842] },
+            { name: "Rome, Italy", coords: [41.9028, 12.4964] }
+        ];
+
+        // --- 2. MAP SETUP (LEAFLET) ---
+        const map = L.map('map', {
+            minZoom: 2, // Limit zoom out so it stays full screen but allows wrapping
+            worldCopyJump: true // Ensures markers jump when you pan across the world
+        }).setView(HOME_COORDS, 4);
+
+        // Use CartoDB Voyager for English labels and clean look
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        // Custom Icons
+        const santaIcon = L.divIcon({
+            className: 'santa-icon',
+            html: '🎅',
+            iconSize: [40, 40],
+            iconAnchor: [20, 40] // Center bottom
+        });
+
+        const homeIcon = L.divIcon({
+            className: 'home-icon',
+            html: '🏠',
+            iconSize: [30, 30],
+            iconAnchor: [15, 30]
+        });
+
+        const userIcon = L.divIcon({
+            className: 'user-icon',
+            html: '📍',
+            iconSize: [30, 30],
+            iconAnchor: [15, 30]
+        });
+
+        // Markers
+        const santaMarker = L.marker(HOME_COORDS, {icon: santaIcon}).addTo(map);
+        const homeMarker = L.marker(HOME_COORDS, {icon: homeIcon}).addTo(map);
+        let userMarker = null;
+
+        // --- 3. LOGIC FUNCTIONS ---
+
+        // Get User Location
+        function getUserLocation() {
+            if (navigator.geolocation) {
+                navigator.geolocation.getCurrentPosition(position => {
+                    // Leaflet uses Lat, Lng
+                    userCoords = [position.coords.latitude, position.coords.longitude];
+                    userLocationFound = true;
+                    
+                    // Update user marker
+                    if(userMarker) map.removeLayer(userMarker);
+                    
+                    userMarker = L.marker(userCoords, {icon: userIcon}).addTo(map);
+                    userMarker.bindPopup("Your Location").openPopup();
+                    
+                    console.log("User location found:", userCoords);
+                    checkDateLogic(); 
+                }, () => {
+                    console.log("GPS Denied, using fallback.");
+                    checkDateLogic();
+                });
+            } else {
+                checkDateLogic();
+            }
+        }
+
+        // Logic Router based on Date
+        function checkDateLogic(manualMode = null) {
+            const today = new Date();
+            const month = today.getMonth(); 
+            const date = today.getDate();
+
+            let mode = manualMode || "auto";
+
+            if (mode === "auto") {
+                if (month >= 8 && month <= 10) mode = "ber"; 
+                else if (month === 11 && date < 24) mode = "dec-tour"; 
+                else if (month === 11 && (date === 24 || date === 25)) mode = "xmas"; 
+                else if (month === 11 && date > 25) mode = "post-xmas"; 
+                else if (month === 0 && date === 1) mode = "new-year"; 
+                else mode = "sleeping"; 
+            }
+
+            executeMode(mode);
+        }
+
+        function executeMode(mode) {
+            const statusMsg = document.getElementById("status-message");
+            const locBadge = document.getElementById("current-location");
+
+            if (window.santaInterval) clearInterval(window.santaInterval);
+            
+            switch (mode) {
+                case "sleeping":
+                    moveSanta(HOME_COORDS);
+                    locBadge.innerText = "North Pole";
+                    statusMsg.innerText = "Santa is sleeping. Shhh! 😴";
+                    break;
+
+                case "ber":
+                    moveSanta(HOME_COORDS);
+                    locBadge.innerText = "North Pole Workshop";
+                    statusMsg.innerText = "Making toys and feeding reindeers! 🎁🦌";
+                    break;
+
+                case "dec-tour":
+                    statusMsg.innerText = "Delivering early gifts to good kids! 🌍";
+                    startRandomTour();
+                    break;
+
+                case "xmas":
+                    statusMsg.innerText = "HO HO HO! Santa is heading to YOUR location! 🎅💨";
+                    locBadge.innerText = "En Route to You";
+                    
+                    // Start the long journey from last stop to user
+                    startApproachToUser();
+                    break;
+
+                case "post-xmas":
+                    locBadge.innerText = "Traveling North";
+                    statusMsg.innerText = "Christmas is done. Santa is heading back home. 👋";
+                    
+                    // Set Santa at user location initially
+                    santaMarker.setLatLng(userCoords);
+                    
+                    setTimeout(() => {
+                        moveSanta(HOME_COORDS); // Fly back home
+                    }, 1000);
+                    break;
+
+                case "new-year":
+                    moveSanta(HOME_COORDS);
+                    locBadge.innerText = "Sweet Home";
+                    statusMsg.innerText = "Happy New Year! Mission Accomplished. 🎆";
+                    break;
+            }
+        }
+
+        // Helper: Move Santa Marker
+        function moveSanta(coords, zoom = 4, duration = 3) {
+            // coords is [lat, lng]
+            santaMarker.setLatLng(coords);
+            map.flyTo(coords, zoom, {
+                duration: duration
+            });
+        }
+
+        // Helper: Random Tour Logic
+        function startRandomTour() {
+            let index = 0;
+            updateTour();
+            // Slower interval: 15 seconds per city
+            window.santaInterval = setInterval(updateTour, 15000);
+
+            function updateTour() {
+                const city = STOPOVERS[index];
+                document.getElementById("current-location").innerText = city.name;
+                // Slower flight: 10 seconds duration
+                moveSanta(city.coords, 5, 10); 
+                index = (index + 1) % STOPOVERS.length;
+            }
+        }
+
+        // Helper: Approach User Logic (24h Journey)
+        function startApproachToUser() {
+            // 1. Determine Start Point (Last Stopover)
+            const startCoords = STOPOVERS[STOPOVERS.length - 1].coords; // [lat, lng]
+            const endCoords = userCoords; // [lat, lng]
+
+            // 2. Start Interval
+            if (window.santaInterval) clearInterval(window.santaInterval);
+
+            window.santaInterval = setInterval(() => {
+                const now = new Date();
+                let progress = 0;
+
+                const isRealDec24 = (now.getMonth() === 11 && now.getDate() === 24);
+                
+                let startTime, endTime;
+
+                if (isRealDec24) {
+                    startTime = new Date(now.getFullYear(), 11, 24, 0, 0, 0).getTime();
+                    endTime = new Date(now.getFullYear(), 11, 25, 0, 0, 0).getTime();
+                } else {
+                    startTime = new Date(now).setHours(0,0,0,0);
+                    endTime = new Date(now).setHours(24,0,0,0);
+                }
+
+                const current = now.getTime();
+                progress = (current - startTime) / (endTime - startTime);
+
+                if (progress < 0) progress = 0;
+                if (progress > 1) progress = 1;
+
+                // Interpolate
+                const lat = startCoords[0] + (endCoords[0] - startCoords[0]) * progress;
+                const lng = startCoords[1] + (endCoords[1] - startCoords[1]) * progress;
+                
+                const currentPos = [lat, lng];
+                santaMarker.setLatLng(currentPos);
+                
+                // Only pan map occasionally to avoid jitter, or just keep santa in view
+                // map.panTo(currentPos); 
+
+                // Update Status
+                const percent = (progress * 100).toFixed(5); 
+                document.getElementById("current-location").innerText = `Traveling... ${percent}%`;
+
+                if (progress >= 1) {
+                    clearInterval(window.santaInterval);
+                    document.getElementById("current-location").innerText = "Arrived!";
+                    document.getElementById("status-message").innerText = "Santa is here! Merry Christmas! 🎁";
+                    moveSanta(userCoords, 10); // Zoom in close
+                }
+
+            }, 1000);
+        }
+
+        function manualOverride(val) {
+            checkDateLogic(val);
+        }
+
+        getUserLocation();
+
+    </script>
+</body>
+</html>
